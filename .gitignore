@@ -1,3 +1,5 @@
 .idea
 mirava-cli
 .DS_Store
+npm/
+*.tgz
