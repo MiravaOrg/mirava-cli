@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -268,17 +269,12 @@ func setCargoMirror(url string) error {
 	cfg := ""
 	if data, err := os.ReadFile(cfgPath); err == nil {
 		cfg = string(data)
-		if strings.Contains(cfg, "[source.crates-io]") {
-			// Replace the existing replace-with line rather than appending
-			// a second one, which cargo would reject.
-			re := regexp.MustCompile(`(?m)^\s*replace-with\s*=.*$`)
-			cfg = re.ReplaceAllString(cfg, "replace-with = \"mirava\"")
-		} else {
-			cfg += "\n[source.crates-io]\nreplace-with = \"mirava\"\n"
-		}
-	} else {
-		cfg = "[source.crates-io]\nreplace-with = \"mirava\"\n"
+	} else if !os.IsNotExist(err) {
+		// Starting from an empty config here would overwrite the user's file.
+		return fmt.Errorf("reading %s: %w", cfgPath, err)
 	}
+
+	cfg = setCratesIOReplaceWith(cfg)
 
 	mirrorBlock := fmt.Sprintf("[source.mirava]\nregistry = \"sparse+%s\"\n", strings.TrimSuffix(url, "/"))
 	if !strings.Contains(cfg, "[source.mirava]") {
@@ -289,10 +285,6 @@ func setCargoMirror(url string) error {
 		registry := "sparse+" + strings.TrimSuffix(url, "/")
 		re := regexp.MustCompile(`(?m)(\[source\.mirava\]\s*\nregistry\s*=\s*)"[^"]*"`)
 		cfg = re.ReplaceAllString(cfg, "${1}\""+registry+"\"")
-		// The replace-with line may still be missing if a user removed it.
-		if !strings.Contains(cfg, "replace-with") {
-			cfg += "\n[source.crates-io]\nreplace-with = \"mirava\"\n"
-		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
@@ -304,6 +296,41 @@ func setCargoMirror(url string) error {
 
 	fmt.Printf("Wrote %s\n", cfgPath)
 	return nil
+}
+
+// setCratesIOReplaceWith points [source.crates-io] at the mirava source.
+// Only the replace-with key inside that section changes: other sections,
+// such as vendored or git sources, keep their own replace-with lines.
+func setCratesIOReplaceWith(cfg string) string {
+	const header = "[source.crates-io]"
+	const entry = `replace-with = "mirava"`
+
+	lines := strings.Split(cfg, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != header {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			field := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(field, "[") {
+				break
+			}
+			if key, _, ok := strings.Cut(field, "="); ok && strings.TrimSpace(key) == "replace-with" {
+				lines[j] = entry
+				return strings.Join(lines, "\n")
+			}
+		}
+		lines = slices.Insert(lines, i+1, entry)
+		return strings.Join(lines, "\n")
+	}
+
+	if cfg != "" && !strings.HasSuffix(cfg, "\n") {
+		cfg += "\n"
+	}
+	if cfg != "" {
+		cfg += "\n"
+	}
+	return cfg + header + "\n" + entry + "\n"
 }
 
 // newSetComposerCmd adds the mirror as a packagist repository via composer
