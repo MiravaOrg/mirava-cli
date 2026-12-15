@@ -236,7 +236,11 @@ func setPacmanMirror(url string) error {
 	}
 
 	fmt.Printf("Wrote %s\n", strings.TrimSpace(entry))
-	return runConfig("pacman", []string{"-Sy"})
+	// Syncing the databases alone (pacman -Sy) and installing packages
+	// later is a partial upgrade, which Arch does not support. The sync
+	// belongs with a full upgrade, so leave it to the user.
+	fmt.Println("Run 'sudo pacman -Syyu' to sync from the new mirror and upgrade")
+	return nil
 }
 
 // newSetGoCmd sets GOPROXY for the Go toolchain.
