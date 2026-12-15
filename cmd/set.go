@@ -223,11 +223,8 @@ func setPacmanMirror(url string) error {
 		return fmt.Errorf("writing %s requires root; re-run with sudo", mirrorlist)
 	}
 
-	if _, err := os.Stat(mirrorlist); err == nil {
-		if err := copyFile(mirrorlist, mirrorlist+".mirava-bak"); err != nil {
-			return fmt.Errorf("backing up %s: %w", mirrorlist, err)
-		}
-		fmt.Printf("Backed up original to %s.mirava-bak\n", mirrorlist)
+	if err := backupOnce(mirrorlist); err != nil {
+		return err
 	}
 
 	entry := fmt.Sprintf("Server = %s/$repo/os/$arch\n", strings.TrimSuffix(url, "/"))
@@ -446,11 +443,8 @@ func setAptClassic(mirrorURL, suite string) error {
 	listPath := "/etc/apt/sources.list"
 	entry := fmt.Sprintf("deb %s %s main\n", mirrorURL, suite)
 
-	if _, err := os.Stat(listPath); err == nil {
-		if err := copyFile(listPath, listPath+".mirava-bak"); err != nil {
-			return fmt.Errorf("backing up %s: %w", listPath, err)
-		}
-		fmt.Printf("Backed up original to %s.mirava-bak\n", listPath)
+	if err := backupOnce(listPath); err != nil {
+		return err
 	}
 
 	if err := os.WriteFile(listPath, []byte(entry), 0o644); err != nil {
@@ -486,6 +480,28 @@ func osReleaseField(field string) string {
 		}
 	}
 	return ""
+}
+
+// backupOnce copies path to path.mirava-bak, unless that backup already
+// exists. The first backup holds the user's own file. A later set must not
+// replace it with a file mirava wrote, or reset could never bring the
+// original back. A missing path is not an error: there is nothing to keep.
+func backupOnce(path string) error {
+	backup := path + ".mirava-bak"
+	if _, err := os.Stat(backup); err == nil {
+		fmt.Printf("Keeping the existing backup %s\n", backup)
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("checking %s: %w", backup, err)
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	}
+	if err := copyFile(path, backup); err != nil {
+		return fmt.Errorf("backing up %s: %w", path, err)
+	}
+	fmt.Printf("Backed up original to %s\n", backup)
+	return nil
 }
 
 func copyFile(src, dst string) error {
